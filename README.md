@@ -1,80 +1,49 @@
-# Unitree Go2 纯 2D 激光建图（SLAM）与 Nav2 自主导航
+# 宇树 Go2 四足机器人建图与导航
 
-本项目基于 ROS 2 Humble 与宇树 Unitree Go2 **原装 4D L1 激光雷达 + 内置 IMU**（无需外部深度相机），实现了从底层数据桥接、3D 点云累积转 2D 激光、EKF 里程计融合、`slam_toolbox` 2D 建图到 **Nav2 全栈自主导航与真机安全控制** 的完整闭环。
+在 Ubuntu 22.04 和 ROS 2 Humble 下，通过 CycloneDDS 接入 Go2 状态及 L1 点云，生成二维激光扫描，使用 slam_toolbox 建图、Nav2 定位和规划。
 
-> 📖 **深度学习与原理手册**：详见 [Go2_SLAM_Nav2_核心架构与原理详解.md](./Go2_SLAM_Nav2_核心架构与原理详解.md)（含完整架构 Mermaid 图、TF 树解析、代码级流程与实机踩坑复盘）。
+| 目录 | 用途 |
+| --- | --- |
+| [go2_wired](go2_wired/) | 本地有线接入与验证脚本。把机器人域的测量数据转发到本机域，在 RViz2 中查看地图、定位和路径 |
+| [src](src/) | 上游的 7 个 ROS 2 包。包括驱动、机器人描述、TF、感知、建图、导航与运动桥 |
+| [maps](maps/) | 上游示例地图。实际导航时请指定当前场地的地图 |
 
----
+## 本地有线接入
 
-## ✨ 主要功能
+`relay.py` 读取 DDS 域 0 的数据并在域 42 发布。`config.py` 生成运行参数，`wired.launch.py` 启动建图或导航。该路径不向真机转发运动命令。
 
-- **底层驱动与状态转换（`go2_driver`）**：
-  - 将 Go2 原生 `/utlidar/robot_pose`、`/lf/sportmodestate`、`/lf/lowstate` 转换为标准 `/odom`（含真实 `twist` 速度与 `yaw_speed`）、`/imu`（四元数 `[w,x,y,z] -> [x,y,z,w]`）、`/joint_states` 与 `odom -> base_footprint -> base_link` TF 链。
-- **4D L1 感知降维（`go2_perception`）**：
-  - 25 帧滑动窗口点云累积（`cloud_accumulation`）+ Z 轴切片，转换为标准 2D `/scan`。
-- **2D 建图（`go2_core` + `go2_slam`）**：
-  - 集成 `robot_localization`（EKF）与 `slam_toolbox` 在线异步建图，支持回环检测与 `.pgm/.yaml` 地图保存。
-- **纯 2D 激光 Nav2 自主导航（`go2_navigation2`）**：
-  - 独立 `lifecycle_manager_localization`（`map_server` + 全向 `AMCL`）与 `lifecycle_manager_navigation`。
-  - 全局/局部代价地图均采用纯 2D `ObstacleLayer` + `InflationLayer`，贴合 Go2 实际矩形轮廓（`0.70m × 0.36m`）。
-  - 采用 **`RotationShimController` + 前向 `DWBLocalPlanner`** 双层控制：目标在身后时自动先原地平稳转身对准路径再前进，杜绝侧身倒退。
-- **真机安全控制桥接（`go2_twist_bridge`）**：
-  - 支持 `enable_twist_bridge:=false` 空载干跑验证（仅在 RViz2 检查定位、代价地图、路径规划与 `/cmd_vel`）。
-  - 内置底层速度硬限幅（`vx ≤ 0.45 m/s, vy ≤ 0.25 m/s, wz ≤ 0.70 rad/s`）与 **0.5 秒超时自动停步（`BALANCESTAND`）** 看门狗保护。
+1. 准备 ROS 2 Humble、CycloneDDS、Nav2、slam_toolbox、pointcloud_to_laserscan、RViz2、PyYAML 与 [unitree_ros2](https://github.com/unitreerobotics/unitree_ros2)。将 `UNITREE_ROS2` 指向包含已编译的 `cyclonedds_ws` 的目录。
+2. 有线版单独依赖 [go2_ros2_sdk](https://github.com/abizovnuralem/go2_ros2_sdk)。在项目根目录执行以下命令，SDK 作为外部依赖单独管理。
 
----
-
-## 🛠️ 环境依赖
-
-- Ubuntu 22.04（支持物理机或 Windows WSL2）+ ROS 2 Humble
-- 已配置宇树 ROS 2 CycloneDDS 环境（如 `unitree_ros2` 提供 `unitree_go` / `unitree_api`）
-- 安装 ROS 2 依赖包：
-  ```bash
-  sudo apt update && sudo apt install -y \
-    ros-humble-slam-toolbox \
-    ros-humble-robot-localization \
-    ros-humble-pointcloud-to-laserscan \
-    ros-humble-navigation2 \
-    ros-humble-nav2-bringup \
-    ros-humble-rmw-cyclonedds-cpp \
-    ros-humble-xacro \
-    ros-humble-joint-state-publisher
-  ```
-
----
-
-## 🚀 编译与使用
-
-### 1. 编译工作空间
 ```bash
-source /opt/ros/humble/setup.bash
-source <你的 unitree_ros2 路径>/cyclonedds_ws/install/setup.bash
-cd ~/go2slam
-colcon build --symlink-install
+git clone --recurse-submodules https://github.com/abizovnuralem/go2_ros2_sdk.git
+git -C go2_ros2_sdk checkout b440609591a249e7bdd4bbc88e056a3660575447
+git -C go2_ros2_sdk submodule update --init --recursive
+cd go2_wired
+bash build.sh
 ```
 
-*(以下所有终端操作前均需加载宇树 DDS 环境与本工作空间：`source ~/go2slam/install/setup.bash`)*
+3. 核对 `dds.xml`、`env.sh`、`start.sh` 和 `run.sh` 中的网卡和网段。脚本按 WSL 的 eth0 编写，启动时可能询问是否临时设置网卡地址。确认接线及地址无冲突后，依次用 `bash start.sh probe` 检查数据、`bash start.sh map` 建图。在另一个终端进入同一目录执行 `bash start.sh save`。退出建图后用 `bash start.sh nav` 验证定位和路径。
+4. `test_nav.sh` 使用合成地图验证 Nav2。`fetch.py`、`ranges.py`、`snapshot.py` 是早期取回 SDK 的辅助工具，依赖原下载缓存，常规构建无需执行。
 
-### 2. 启动 2D 建图与保存地图
+## 上游工作空间
+
+加载 ROS 2 和已编译的宇树消息包后，在根目录执行。依赖列表和保存地图的步骤见[上游说明](UPSTREAM.md)。
+
 ```bash
-# 终端 1：启动建图（建议使用实体遥控器以 ≤0.3m/s 慢速建图）
+colcon build --base-paths src --symlink-install
+source install/setup.bash
 ros2 launch go2_core go2_start.launch.py use_slamtoolbox:=true
-
-# 终端 2：建图满意后保存地图（先不要关闭终端 1）
-mkdir -p ~/go2slam/maps
-ros2 run nav2_map_server map_saver_cli -f ~/go2slam/maps/go2_map --ros-args -p save_map_timeout:=10.0
 ```
 
-### 3. 启动 Nav2 自主导航
-> ⚠️ **真机安全提醒**：首次或更换地图后，请先使用 `enable_twist_bridge:=false` 在 RViz2 中确认 `2D Pose Estimate` 激光对齐、代价地图与规划路径正常；接通实机控制时务必保持实体遥控器在手、随时可接管或急停。
+退出建图后，在相同环境中使用实际地图进行规划验证。保持运动桥关闭，先检查 TF、定位与路径。
 
 ```bash
-# ① 安全空载模式（默认断开控制桥接，机器狗不会移动）
-ros2 launch go2_navigation2 go2_nav2.launch.py enable_twist_bridge:=false
-
-# ② 真机导航模式（接通控制桥接，启动后先在 RViz2 点 2D Pose Estimate 再点 Nav2 Goal）
-ros2 launch go2_navigation2 go2_nav2.launch.py enable_twist_bridge:=true
+ros2 launch go2_navigation2 go2_nav2.launch.py map:=/absolute/path/to/map.yaml enable_twist_bridge:=false
 ```
 
----
+## 来源与范围
 
+`src/`、示例地图、原说明与架构文档来自 [nuli-z/go2-slam-nav2 的对应版本](https://github.com/nuli-z/go2-slam-nav2/tree/ff9720044ed257942b2115375bdf9a0a01bf1b29)。本地 WSL 工作空间源码与该归档逐文件一致。`go2_wired/` 来自独立的本机部署目录，已调整启动路径。没有收录现场地图、运行日志、依赖下载缓存和生成文件。
+
+本地上游归档未附根目录许可证。公开分发前请核对上游代码和模型资源的许可。

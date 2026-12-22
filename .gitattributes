@@ -1,0 +1,11 @@
+* text=auto
+*.sh text eol=lf
+*.py text eol=lf
+*.lua text eol=lf
+*.rules text eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.pgm binary
+*.stl binary
+*.c -text
+*.h -text

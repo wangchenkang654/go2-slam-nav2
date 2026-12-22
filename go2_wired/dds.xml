@@ -1,0 +1,9 @@
+<CycloneDDS>
+  <Domain Id="0">
+    <General><Interfaces><NetworkInterface name="eth0" multicast="true"/></Interfaces><AllowMulticast>true</AllowMulticast></General>
+  </Domain>
+  <Domain Id="42">
+    <General><Interfaces><NetworkInterface name="lo"/></Interfaces><AllowMulticast>false</AllowMulticast></General>
+    <Discovery><ParticipantIndex>auto</ParticipantIndex><MaxAutoParticipantIndex>60</MaxAutoParticipantIndex><Peers><Peer Address="127.0.0.1"/></Peers></Discovery>
+  </Domain>
+</CycloneDDS>
